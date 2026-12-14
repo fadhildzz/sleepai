@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import Image from "next/image";
 
 type PredictionResult = {
   prediction: string;
@@ -28,6 +29,9 @@ interface FieldGroup {
   description: string;
   fields: FieldDef[];
 }
+
+type RiskFactor = { text: string; tone: "risk" | "positive" | "neutral" };
+type ChartTab = "comparison" | "confusion" | "importance";
 
 const OCCUPATIONS = [
   "Software Engineer",
@@ -59,9 +63,9 @@ const GROUPS: FieldGroup[] = [
     description: "Sleep habits and daily activity",
     fields: [
       { key: "Sleep Duration", label: "Sleep Duration (hours)", type: "number", min: 0.5, max: 24, step: 0.1, placeholder: "e.g. 7.2" },
-      { key: "Quality of Sleep", label: "Quality of Sleep (1–10)", type: "number", min: 1, max: 10, integer: true, placeholder: "e.g. 7" },
-      { key: "Physical Activity Level", label: "Physical Activity Level", type: "number", min: 0, max: 200, integer: true, placeholder: "e.g. 60" },
-      { key: "Stress Level", label: "Stress Level (1–10)", type: "number", min: 1, max: 10, integer: true, placeholder: "e.g. 5" },
+      { key: "Quality of Sleep", label: "Quality of Sleep", type: "number", min: 1, max: 10, integer: true, placeholder: "e.g. 7" },
+      { key: "Physical Activity Level", label: "Physical Activity Level (minutes/day)", type: "number", min: 0, max: 200, integer: true, placeholder: "e.g. 60" },
+      { key: "Stress Level", label: "Stress Level", type: "number", min: 1, max: 10, integer: true, placeholder: "e.g. 5" },
       { key: "Daily Steps", label: "Daily Steps", type: "number", min: 0, max: 100000, integer: true, placeholder: "e.g. 8000" },
     ],
   },
@@ -77,16 +81,17 @@ const GROUPS: FieldGroup[] = [
 ];
 
 const ALL_FIELDS = GROUPS.flatMap((g) => g.fields);
+const BP_KEYS = new Set(["Systolic_BP", "Diastolic_BP", "Heart Rate"]);
 
 const INITIAL_FORM: FormState = {
   Gender: "Female",
   Age: "",
   Occupation: "Software Engineer",
   "BMI Category": "Normal",
-  "Sleep Duration": "",
-  "Quality of Sleep": "",
-  "Physical Activity Level": "",
-  "Stress Level": "",
+  "Sleep Duration": "7.0",
+  "Quality of Sleep": "7",
+  "Physical Activity Level": "60",
+  "Stress Level": "5",
   "Daily Steps": "",
   Systolic_BP: "",
   Diastolic_BP: "",
@@ -138,23 +143,41 @@ const PRESETS: {
   },
 ];
 
+const PHYSICAL_PRESETS = [
+  { label: "Sedentary 30m", value: "30" },
+  { label: "Light 45m", value: "45" },
+  { label: "Moderate 60m", value: "60" },
+  { label: "Active 75m", value: "75" },
+  { label: "Very Active 90m", value: "90" },
+];
+
+const STEP_PRESETS = [
+  { label: "WFH / Mostly Sitting", value: "3500" },
+  { label: "Light Commute", value: "5500" },
+  { label: "Active Day", value: "7500" },
+  { label: "On Feet All Day", value: "10000" },
+];
+
+const BP_PRESETS = [
+  { id: "not-sure", label: "Not sure / Typical Healthy", systolic: "120", diastolic: "80", heartRate: "70" },
+  { id: "elevated", label: "Slightly Elevated", systolic: "130", diastolic: "85", heartRate: "76" },
+  { id: "high", label: "High BP", systolic: "140", diastolic: "92", heartRate: "82" },
+];
+
 const CLASS_ORDER = ["No Disorder", "Insomnia", "Sleep Apnea"] as const;
 
-const CLASS_STYLES: Record<string, { badge: string; bar: string; ring: string }> = {
+const CLASS_STYLES: Record<string, { badge: string; bar: string }> = {
   "No Disorder": {
     badge: "bg-emerald-100 text-emerald-800 ring-emerald-600/20",
     bar: "bg-emerald-500",
-    ring: "ring-emerald-500",
   },
   Insomnia: {
     badge: "bg-amber-100 text-amber-800 ring-amber-600/25",
     bar: "bg-amber-500",
-    ring: "ring-amber-500",
   },
   "Sleep Apnea": {
     badge: "bg-violet-100 text-violet-800 ring-violet-600/20",
     bar: "bg-violet-600",
-    ring: "ring-violet-500",
   },
 };
 
@@ -183,6 +206,44 @@ const STATS = [
   { label: "Ensemble Macro-F1", value: "0.8646", note: "leakage-free GroupCV" },
   { label: "ROC-AUC (OvR)", value: "0.9109", note: "macro-averaged" },
 ];
+
+const CHARTS: { id: ChartTab; label: string; src: string; alt: string; caption: string }[] = [
+  {
+    id: "comparison",
+    label: "Model Comparison",
+    src: "/charts/model_comparison.png",
+    alt: "Bar chart of GroupCV F1 macro for seven models with Bayes Ceiling lines",
+    caption: "GroupCV F1 macro per model. Dashed and dotted lines mark the Bayes Ceiling on 374 rows (93.32%) and on 132 unique rows (82.58%).",
+  },
+  {
+    id: "confusion",
+    label: "Confusion Matrix",
+    src: "/charts/confusion_matrix_best_model.png",
+    alt: "Confusion matrix of the selected soft voting ensemble under StratifiedGroupKFold",
+    caption: "Confusion matrix of the selected ensemble from grouped cross-validation predictions (accuracy 89.30%).",
+  },
+  {
+    id: "importance",
+    label: "Feature Importance",
+    src: "/charts/feature_importance.png",
+    alt: "Permutation feature importance of the selected ensemble",
+    caption: "Permutation importance (F1 macro drop) of the selected ensemble on engineered features.",
+  },
+];
+
+function qualityBadge(value: number): { label: string; note: string; className: string } {
+  if (value <= 4) return { label: "Poor", note: "restless / waking up tired", className: "bg-rose-100 text-rose-700" };
+  if (value <= 6) return { label: "Fair", note: "inconsistent sleep", className: "bg-amber-100 text-amber-700" };
+  if (value <= 8) return { label: "Good", note: "mostly restful", className: "bg-emerald-100 text-emerald-700" };
+  return { label: "Excellent", note: "deep, refreshed", className: "bg-teal-100 text-teal-700" };
+}
+
+function stressBadge(value: number): { label: string; note: string; className: string } {
+  if (value <= 3) return { label: "Low", note: "calm", className: "bg-emerald-100 text-emerald-700" };
+  if (value <= 6) return { label: "Moderate", note: "normal daily pressure", className: "bg-amber-100 text-amber-700" };
+  if (value <= 8) return { label: "High", note: "frequently tense", className: "bg-orange-100 text-orange-700" };
+  return { label: "Very High", note: "overwhelmed", className: "bg-rose-100 text-rose-700" };
+}
 
 function validate(form: FormState): Record<string, string> {
   const errors: Record<string, string> = {};
@@ -226,43 +287,126 @@ function buildPayload(form: FormState): Record<string, string | number> {
   return payload;
 }
 
+function numValue(form: FormState, key: string): number {
+  const v = Number(form[key]);
+  return Number.isFinite(v) ? v : NaN;
+}
+
+/** Lightweight, rule-based explanation from the submitted inputs vs clinical thresholds. */
+function computeKeyFactors(form: FormState, prediction: string): RiskFactor[] {
+  const scored: { score: number; factor: RiskFactor }[] = [];
+  const add = (score: number, text: string, tone: RiskFactor["tone"]) =>
+    scored.push({ score, factor: { text, tone } });
+
+  const sys = numValue(form, "Systolic_BP");
+  const dia = numValue(form, "Diastolic_BP");
+  if (!Number.isNaN(sys) && !Number.isNaN(dia)) {
+    if (sys >= 140 || dia >= 90) add(90, `Blood pressure ${sys}/${dia} mmHg is in the high range.`, "risk");
+    else if (sys >= 130 || dia >= 85) add(65, `Blood pressure ${sys}/${dia} mmHg is slightly elevated.`, "risk");
+    else if (sys < 120 && dia < 80) add(35, `Blood pressure ${sys}/${dia} mmHg is in the healthy range.`, "positive");
+  }
+
+  const sleep = numValue(form, "Sleep Duration");
+  if (!Number.isNaN(sleep)) {
+    if (sleep < 6) add(85, `Sleep duration ${sleep.toFixed(1)}h is well below the healthy 7 to 9 hour range.`, "risk");
+    else if (sleep < 7) add(60, `Sleep duration ${sleep.toFixed(1)}h is on the low side of the healthy range.`, "risk");
+    else if (sleep <= 9) add(30, `Sleep duration ${sleep.toFixed(1)}h is within the healthy range.`, "positive");
+  }
+
+  const quality = numValue(form, "Quality of Sleep");
+  if (!Number.isNaN(quality)) {
+    if (quality <= 4) add(80, `Sleep quality ${quality}/10 is poor: restless nights, waking up tired.`, "risk");
+    else if (quality <= 6) add(55, `Sleep quality ${quality}/10 is fair and inconsistent.`, "risk");
+    else if (quality >= 8) add(35, `Sleep quality ${quality}/10 is good to excellent.`, "positive");
+    else add(30, `Sleep quality ${quality}/10 is generally good.`, "positive");
+  }
+
+  const stress = numValue(form, "Stress Level");
+  if (!Number.isNaN(stress)) {
+    if (stress >= 9) add(85, `Stress level ${stress}/10 is very high: feeling overwhelmed.`, "risk");
+    else if (stress >= 7) add(70, `Stress level ${stress}/10 is high: frequently tense.`, "risk");
+    else if (stress <= 3) add(30, `Stress level ${stress}/10 is low: calm baseline.`, "positive");
+  }
+
+  const bmi = form["BMI Category"] ?? "";
+  if (bmi === "Obese") add(75, "BMI category Obese is linked to higher Sleep Apnea risk in the training data.", "risk");
+  else if (bmi === "Overweight") add(60, "BMI category Overweight is associated with higher apnea and insomnia rates in the training data.", "risk");
+  else if (bmi === "Normal") add(25, "BMI category Normal sits in the lower-risk range in the training data.", "positive");
+
+  const activity = numValue(form, "Physical Activity Level");
+  if (!Number.isNaN(activity)) {
+    if (activity < 40) add(55, `Physical activity ${activity} min/day is low.`, "risk");
+    else if (activity >= 60) add(30, `Physical activity ${activity} min/day is in the active range.`, "positive");
+  }
+
+  const steps = numValue(form, "Daily Steps");
+  if (!Number.isNaN(steps)) {
+    if (steps < 5000) add(50, `Daily steps ${steps.toLocaleString()} suggest a mostly sedentary day.`, "risk");
+    else if (steps >= 7500) add(30, `Daily steps ${steps.toLocaleString()} suggest an active day.`, "positive");
+  }
+
+  const heart = numValue(form, "Heart Rate");
+  if (!Number.isNaN(heart)) {
+    if (heart >= 85) add(65, `Resting heart rate ${heart} bpm is elevated.`, "risk");
+    else if (heart >= 50 && heart <= 72) add(25, `Resting heart rate ${heart} bpm is in the normal resting range.`, "positive");
+  }
+
+  if (prediction === "Sleep Apnea" && bmi !== "Normal" && !Number.isNaN(sys) && sys >= 130) {
+    add(95, "Apnea pattern: elevated BMI together with high blood pressure is the classic cluster in this dataset.", "risk");
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.slice(0, 4).map((s) => s.factor);
+  if (top.length < 2) {
+    top.push({
+      text: "No single input stands out, so the prediction mostly reflects the combined profile.",
+      tone: "neutral",
+    });
+  }
+  return top;
+}
+
 export default function Home() {
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<PredictionResult | null>(null);
+  const [submittedForm, setSubmittedForm] = useState<FormState | null>(null);
+  const [bpEstimated, setBpEstimated] = useState(false);
+  const [submittedBpEstimated, setSubmittedBpEstimated] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showBmiCalc, setShowBmiCalc] = useState(false);
+  const [heightCm, setHeightCm] = useState("");
+  const [weightKg, setWeightKg] = useState("");
+  const [chartTab, setChartTab] = useState<ChartTab>("comparison");
+
+  function scrollToResultOnMobile() {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      document.getElementById("result-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 
   function setField(key: string, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
     setErrors((prev) => (prev[key] ? { ...prev, [key]: "" } : prev));
+    if (BP_KEYS.has(key)) setBpEstimated(false);
   }
 
-  function applyPreset(values: FormState) {
-    setForm({ ...INITIAL_FORM, ...values });
-    setErrors({});
-    setResult(null);
-    setApiError(null);
-    document
-      .getElementById("predictor")
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const validationErrors = validate(form);
+  async function submitPrediction(formToSubmit: FormState, usedBpEstimate: boolean): Promise<boolean> {
+    const validationErrors = validate(formToSubmit);
     setErrors(validationErrors);
     setApiError(null);
     if (Object.keys(validationErrors).length > 0) {
-      return;
+      return false;
     }
-
+    setSubmittedForm(formToSubmit);
+    setSubmittedBpEstimated(usedBpEstimate);
     setLoading(true);
     try {
       const response = await fetch("/api/predict", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildPayload(form)),
+        body: JSON.stringify(buildPayload(formToSubmit)),
       });
       const data = (await response.json().catch(() => null)) as
         | (PredictionResult & { detail?: string })
@@ -277,6 +421,8 @@ export default function Home() {
         throw new Error("The prediction service returned an unexpected response.");
       }
       setResult(data);
+      scrollToResultOnMobile();
+      return true;
     } catch (error) {
       setResult(null);
       setApiError(
@@ -284,49 +430,299 @@ export default function Home() {
           ? error.message
           : "Something went wrong while contacting the prediction service. Please try again in a moment."
       );
+      return false;
     } finally {
       setLoading(false);
     }
   }
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitPrediction(form, bpEstimated);
+  }
+
+  function applyPreset(values: FormState) {
+    const nextForm = { ...INITIAL_FORM, ...values };
+    setForm(nextForm);
+    setErrors({});
+    setResult(null);
+    setApiError(null);
+    setBpEstimated(false);
+    setSubmittedForm(null);
+    document.getElementById("predictor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    void submitPrediction(nextForm, false);
+  }
+
+  function applyBpPreset(preset: (typeof BP_PRESETS)[number]) {
+    setField("Systolic_BP", preset.systolic);
+    setField("Diastolic_BP", preset.diastolic);
+    setField("Heart Rate", preset.heartRate);
+    setBpEstimated(preset.id === "not-sure");
+  }
+
+  function updateBmiCalc(nextHeight: string, nextWeight: string) {
+    setHeightCm(nextHeight);
+    setWeightKg(nextWeight);
+    const h = Number(nextHeight);
+    const w = Number(nextWeight);
+    if (Number.isFinite(h) && Number.isFinite(w) && h > 0 && w > 0) {
+      const bmi = w / ((h / 100) ** 2);
+      const category = bmi < 25 ? "Normal" : bmi < 30 ? "Overweight" : "Obese";
+      setForm((prev) => ({ ...prev, "BMI Category": category }));
+    }
+  }
+
+  const bmiComputed = (() => {
+    const h = Number(heightCm);
+    const w = Number(weightKg);
+    if (!Number.isFinite(h) || !Number.isFinite(w) || h <= 0 || w <= 0) return null;
+    const bmi = w / ((h / 100) ** 2);
+    const category = bmi < 25 ? "Normal" : bmi < 30 ? "Overweight" : "Obese";
+    return { bmi, category };
+  })();
+
+  function sliderBadge(key: string, numericValue: number) {
+    if (key === "Quality of Sleep") {
+      const b = qualityBadge(numericValue);
+      return (
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${b.className}`}>
+          {b.label} <span className="font-medium opacity-75">({b.note})</span>
+        </span>
+      );
+    }
+    if (key === "Stress Level") {
+      const b = stressBadge(numericValue);
+      return (
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${b.className}`}>
+          {b.label} <span className="font-medium opacity-75">({b.note})</span>
+        </span>
+      );
+    }
+    return null;
+  }
+
+  function quickButton(label: string, onClick: () => void, active: boolean) {
+    return (
+      <button
+        key={label}
+        type="button"
+        onClick={onClick}
+        aria-pressed={active}
+        className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition ${
+          active
+            ? "bg-indigo-600 text-white ring-indigo-600"
+            : "bg-white text-slate-600 ring-slate-300 hover:bg-indigo-50 hover:text-indigo-700 hover:ring-indigo-300"
+        }`}
+      >
+        {label}
+      </button>
+    );
+  }
+
   function renderField(field: FieldDef) {
     const inputClass =
       "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200";
-    return (
-      <div key={field.key}>
-        <label
-          htmlFor={`field-${field.key}`}
-          className="block text-sm font-semibold text-slate-700"
-        >
-          {field.label}
-        </label>
-        {field.type === "select" ? (
-          <select
-            id={`field-${field.key}`}
-            value={form[field.key] ?? ""}
-            onChange={(e) => setField(field.key, e.target.value)}
-            className={inputClass}
-          >
-            {(field.options ?? []).map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </select>
-        ) : (
+    const current = form[field.key] ?? "";
+    const numericCurrent = Number(current);
+
+    let control: React.ReactNode;
+    if (field.key === "Quality of Sleep" || field.key === "Stress Level") {
+      const value = Number.isFinite(numericCurrent) && current !== "" ? numericCurrent : 7;
+      control = (
+        <div className="mt-2">
           <input
-            id={`field-${field.key}`}
+            type="range"
+            min={1}
+            max={10}
+            step={1}
+            value={value}
+            onChange={(e) => setField(field.key, e.target.value)}
+            className="w-full accent-indigo-600"
+            aria-label={field.label}
+          />
+          <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
+            <span>1</span>
+            <span className="font-bold text-slate-700">{value}/10</span>
+            <span>10</span>
+          </div>
+        </div>
+      );
+    } else if (field.key === "Sleep Duration") {
+      const sliderValue = Number.isFinite(numericCurrent)
+        ? Math.min(10, Math.max(4, numericCurrent))
+        : 7;
+      control = (
+        <div className="mt-2 flex items-center gap-3">
+          <input
+            type="range"
+            min={4}
+            max={10}
+            step={0.1}
+            value={sliderValue}
+            onChange={(e) => setField(field.key, Number(e.target.value).toFixed(1))}
+            className="w-full flex-1 accent-indigo-600"
+            aria-label={field.label}
+          />
+          <input
             type="number"
             inputMode="decimal"
-            min={field.min}
-            max={field.max}
-            step={field.step ?? "any"}
-            placeholder={field.placeholder}
-            value={form[field.key] ?? ""}
+            min={0.5}
+            max={24}
+            step={0.1}
+            value={current}
             onChange={(e) => setField(field.key, e.target.value)}
-            className={inputClass}
+            className="w-20 shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+            aria-label={`${field.label} value`}
           />
-        )}
+        </div>
+      );
+    } else if (field.key === "Physical Activity Level") {
+      const sliderValue = Number.isFinite(numericCurrent)
+        ? Math.min(120, Math.max(0, numericCurrent))
+        : 60;
+      control = (
+        <div className="mt-2">
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              min={0}
+              max={120}
+              step={5}
+              value={sliderValue}
+              onChange={(e) => setField(field.key, e.target.value)}
+              className="w-full flex-1 accent-indigo-600"
+              aria-label={field.label}
+            />
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={200}
+              step={1}
+              value={current}
+              onChange={(e) => setField(field.key, e.target.value)}
+              className="w-20 shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              aria-label={`${field.label} value in minutes per day`}
+            />
+          </div>
+          <p className="mt-1 text-xs text-slate-400">minutes per day</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {PHYSICAL_PRESETS.map((p) =>
+              quickButton(p.label, () => setField(field.key, p.value), current === p.value)
+            )}
+          </div>
+        </div>
+      );
+    } else if (field.type === "select") {
+      control = (
+        <select
+          id={`field-${field.key}`}
+          value={current}
+          onChange={(e) => setField(field.key, e.target.value)}
+          className={inputClass}
+        >
+          {(field.options ?? []).map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      );
+    } else {
+      control = (
+        <input
+          id={`field-${field.key}`}
+          type="number"
+          inputMode="decimal"
+          min={field.min}
+          max={field.max}
+          step={field.step ?? "any"}
+          placeholder={field.placeholder}
+          value={current}
+          onChange={(e) => setField(field.key, e.target.value)}
+          className={inputClass}
+        />
+      );
+    }
+
+    const isSliderWithBadge = field.key === "Quality of Sleep" || field.key === "Stress Level";
+    const badgeValue =
+      field.key === "Quality of Sleep"
+        ? Number.isFinite(numericCurrent) && current !== "" ? numericCurrent : 7
+        : field.key === "Stress Level"
+          ? Number.isFinite(numericCurrent) && current !== "" ? numericCurrent : 5
+          : 0;
+
+    return (
+      <div key={field.key}>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={`field-${field.key}`} className="block text-sm font-semibold text-slate-700">
+            {field.label}
+          </label>
+          {isSliderWithBadge ? sliderBadge(field.key, badgeValue) : null}
+        </div>
+        {control}
+
+        {field.key === "BMI Category" ? (
+          <div className="mt-2">
+            <p className="text-xs text-slate-400">Normal under 25 · Overweight 25 to 29.9 · Obese 30 or more</p>
+            <button
+              type="button"
+              onClick={() => setShowBmiCalc((v) => !v)}
+              aria-expanded={showBmiCalc}
+              className="mt-1.5 text-xs font-semibold text-indigo-600 underline-offset-2 hover:underline"
+            >
+              Calculate from height &amp; weight
+            </button>
+            {showBmiCalc ? (
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="height-cm" className="text-xs font-medium text-slate-500">Height (cm)</label>
+                  <input
+                    id="height-cm"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    placeholder="e.g. 170"
+                    value={heightCm}
+                    onChange={(e) => updateBmiCalc(e.target.value, weightKg)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="weight-kg" className="text-xs font-medium text-slate-500">Weight (kg)</label>
+                  <input
+                    id="weight-kg"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    placeholder="e.g. 68"
+                    value={weightKg}
+                    onChange={(e) => updateBmiCalc(heightCm, e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                {bmiComputed ? (
+                  <p className="col-span-2 text-xs font-semibold text-indigo-700">
+                    BMI {bmiComputed.bmi.toFixed(1)} → {bmiComputed.category} (category selected above)
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {field.key === "Daily Steps" ? (
+          <div className="mt-2">
+            <p className="text-xs text-slate-400">No smartwatch? Estimate from your day:</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {STEP_PRESETS.map((p) =>
+                quickButton(p.label, () => setField(field.key, p.value), current === p.value)
+              )}
+            </div>
+          </div>
+        ) : null}
+
         {errors[field.key] ? (
           <p className="mt-1 text-xs font-medium text-red-600">{errors[field.key]}</p>
         ) : null}
@@ -335,6 +731,9 @@ export default function Home() {
   }
 
   const resultStyle = result ? CLASS_STYLES[result.prediction] : undefined;
+  const keyFactors =
+    result && submittedForm ? computeKeyFactors(submittedForm, result.prediction) : [];
+  const activeChart = CHARTS.find((c) => c.id === chartTab) ?? CHARTS[0];
 
   return (
     <div className="min-h-screen">
@@ -374,7 +773,8 @@ export default function Home() {
                 key={preset.id}
                 type="button"
                 onClick={() => applyPreset(preset.values)}
-                className={`rounded-xl px-5 py-3 text-left shadow-lg transition focus:outline-none focus:ring-2 focus:ring-white/70 ${preset.buttonClass}`}
+                disabled={loading}
+                className={`rounded-xl px-5 py-3 text-left shadow-lg transition focus:outline-none focus:ring-2 focus:ring-white/70 disabled:opacity-60 ${preset.buttonClass}`}
               >
                 <span className="block text-sm font-bold">{preset.label}</span>
                 <span className="block text-xs opacity-80">{preset.description}</span>
@@ -382,7 +782,7 @@ export default function Home() {
             ))}
           </div>
           <p className="mt-4 text-xs text-indigo-200/80">
-            One click fills the form with a verified sample — then press Predict.
+            One click fills the form and runs the prediction for you.
           </p>
         </div>
       </section>
@@ -412,6 +812,27 @@ export default function Home() {
                   {group.title}
                 </legend>
                 <p className="text-xs text-slate-400">{group.description}</p>
+
+                {group.title === "Health Metrics" ? (
+                  <div className="mt-3">
+                    <p className="text-xs font-medium text-slate-500">
+                      No tensimeter at home? Start from a typical reading:
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {BP_PRESETS.map((preset) =>
+                        quickButton(
+                          `${preset.label} (${preset.systolic}/${preset.diastolic} mmHg, ${preset.heartRate} bpm)`,
+                          () => applyBpPreset(preset),
+                          submittedForm === null &&
+                            form["Systolic_BP"] === preset.systolic &&
+                            (form["Heart Rate"] ?? "") === preset.heartRate &&
+                            bpEstimated === (preset.id === "not-sure")
+                        )
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
                   {group.fields.map(renderField)}
                 </div>
@@ -449,7 +870,7 @@ export default function Home() {
 
           {/* Result panel */}
           <aside className="lg:col-span-2">
-            <div className="sticky top-20 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
+            <div id="result-panel" className="scroll-mt-24 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200 lg:sticky lg:top-20">
               <h2 className="text-xl font-bold text-slate-900">Prediction Result</h2>
               {!result ? (
                 <div className="mt-5 rounded-xl border-2 border-dashed border-slate-200 px-5 py-10 text-center">
@@ -491,6 +912,36 @@ export default function Home() {
                       );
                     })}
                   </div>
+
+                  {keyFactors.length > 0 ? (
+                    <div className="mt-6">
+                      <h3 className="text-sm font-bold text-slate-900">Why this prediction?</h3>
+                      <ul className="mt-2 space-y-2">
+                        {keyFactors.map((factor) => (
+                          <li key={factor.text} className="flex items-start gap-2 text-sm text-slate-600">
+                            <span
+                              aria-hidden="true"
+                              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                                factor.tone === "risk"
+                                  ? "bg-rose-500"
+                                  : factor.tone === "positive"
+                                    ? "bg-emerald-500"
+                                    : "bg-slate-400"
+                              }`}
+                            />
+                            <span>{factor.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {submittedBpEstimated ? (
+                    <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
+                      Note: blood pressure and heart rate use baseline estimates (120/80 mmHg, 70 bpm)
+                      because "Not sure" was selected. Measure them when you can for a sharper result.
+                    </p>
+                  ) : null}
 
                   <div className="mt-6 rounded-xl bg-indigo-50 px-4 py-3 ring-1 ring-indigo-100">
                     <h3 className="text-sm font-bold text-indigo-900">Suggested actions</h3>
@@ -539,7 +990,63 @@ export default function Home() {
             ))}
           </div>
 
-          <div className="mt-6 overflow-x-auto rounded-2xl ring-1 ring-slate-200">
+          {/* Chart viewer */}
+          <div className="mt-10">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-lg font-bold text-slate-900">Evaluation charts</h3>
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Evaluation charts">
+                {CHARTS.map((chart) => (
+                  <button
+                    key={chart.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={chartTab === chart.id}
+                    onClick={() => setChartTab(chart.id)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-bold ring-1 transition ${
+                      chartTab === chart.id
+                        ? "bg-indigo-600 text-white ring-indigo-600"
+                        : "bg-white text-slate-600 ring-slate-300 hover:bg-indigo-50 hover:text-indigo-700"
+                    }`}
+                  >
+                    {chart.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="relative mt-3 aspect-[16/10] w-full overflow-hidden rounded-2xl bg-slate-50 ring-1 ring-slate-200">
+              <Image
+                key={activeChart.id}
+                src={activeChart.src}
+                alt={activeChart.alt}
+                fill
+                sizes="(max-width: 1024px) 100vw, 1024px"
+                className="object-contain p-3"
+                priority={activeChart.id === "comparison"}
+              />
+            </div>
+            <p className="mt-2 text-xs text-slate-400">{activeChart.caption}</p>
+            <p className="mt-3 text-sm">
+              <a
+                href="https://github.com/fadhildzz/sleepai"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-indigo-600 underline-offset-2 hover:underline"
+              >
+                GitHub repository
+              </a>
+              {" · "}
+              <a
+                href="https://github.com/fadhildzz/sleepai/blob/main/notebooks/train_model.ipynb"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-indigo-600 underline-offset-2 hover:underline"
+              >
+                Training notebook
+              </a>
+            </p>
+          </div>
+
+          <div className="mt-8 overflow-x-auto rounded-2xl ring-1 ring-slate-200">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
