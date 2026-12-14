@@ -1,0 +1,132 @@
+{
+  "bayes_ceiling": {
+    "unique_profiles": 109,
+    "conflicting_profiles": 22,
+    "rows_in_conflicting_profiles": 128,
+    "ceiling_374_rows_pct": 93.32,
+    "unique_rows": 132,
+    "ceiling_unique_rows_pct": 82.58
+  },
+  "before_after_feature_engineering": {
+    "raw12_randomforest_group_f1_macro": 0.8452691731196055,
+    "engineered_randomforest_group_f1_macro": 0.8289921893613638
+  },
+  "results": [
+    {
+      "model": "LogisticRegression",
+      "best_params": {
+        "alpha": 1.0
+      },
+      "group_f1_macro": 0.8555370989862532,
+      "group_accuracy": 0.8823783783783783,
+      "group_roc_auc_ovr_macro": 0.9137006379516779,
+      "stratified_f1_macro_374": 0.8901593416699722
+    },
+    {
+      "model": "RandomForest",
+      "best_params": {
+        "max_depth": 8,
+        "min_samples_leaf": 1
+      },
+      "group_f1_macro": 0.8639041345837718,
+      "group_accuracy": 0.893009009009009,
+      "group_roc_auc_ovr_macro": 0.9134096831663314,
+      "stratified_f1_macro_374": 0.8505825578065569
+    },
+    {
+      "model": "ExtraTrees",
+      "best_params": {
+        "max_depth": 8,
+        "min_samples_leaf": 1
+      },
+      "group_f1_macro": 0.8532604679419373,
+      "group_accuracy": 0.8876756756756757,
+      "group_roc_auc_ovr_macro": 0.9089328267041139,
+      "stratified_f1_macro_374": 0.8763251471892701
+    },
+    {
+      "model": "HistGradientBoosting",
+      "best_params": {
+        "learning_rate": 0.1,
+        "max_iter": 200
+      },
+      "group_f1_macro": 0.8620481849384765,
+      "group_accuracy": 0.8929369369369369,
+      "group_roc_auc_ovr_macro": 0.9077976560557899,
+      "stratified_f1_macro_374": 0.8926115162383631
+    },
+    {
+      "model": "CalibratedSVC",
+      "best_params": {
+        "estimator__C": 0.1,
+        "estimator__gamma": "scale"
+      },
+      "group_f1_macro": 0.8600697232408656,
+      "group_accuracy": 0.8850450450450451,
+      "group_roc_auc_ovr_macro": 0.9202847611792034,
+      "stratified_f1_macro_374": 0.8760164937647952
+    },
+    {
+      "model": "SoftVotingEnsemble",
+      "best_params": {
+        "members": [
+          "RandomForest",
+          "HistGradientBoosting",
+          "CalibratedSVC"
+        ]
+      },
+      "group_f1_macro": 0.8646257920490317,
+      "group_accuracy": 0.893009009009009,
+      "group_roc_auc_ovr_macro": 0.9109290103212935,
+      "stratified_f1_macro_374": 0.895949298034107
+    },
+    {
+      "model": "StackingClassifier",
+      "best_params": {
+        "members": [
+          "RandomForest",
+          "HistGradientBoosting",
+          "CalibratedSVC"
+        ]
+      },
+      "group_f1_macro": 0.8600697232408656,
+      "group_accuracy": 0.8850450450450451,
+      "group_roc_auc_ovr_macro": 0.8819111633664619,
+      "stratified_f1_macro_374": 0.8802230700137781
+    }
+  ],
+  "best_model": "SoftVotingEnsemble",
+  "best_group_f1_macro": 0.8646257920490317,
+  "best_group_accuracy": 0.893009009009009,
+  "best_group_roc_auc_ovr_macro": 0.9109290103212935,
+  "best_stratified_f1_macro_374": 0.895949298034107,
+  "confusion_matrix_groupcv_accuracy": 0.893048128342246,
+  "model_path": "api\\model_pipeline.pkl",
+  "model_size_kib": 3117.3,
+  "feature_columns": [
+    "Gender_Male",
+    "Age",
+    "Sleep Duration",
+    "Quality of Sleep",
+    "Physical Activity Level",
+    "Stress Level",
+    "BMI_Ordinal",
+    "Heart Rate",
+    "Daily Steps",
+    "Systolic_BP",
+    "Diastolic_BP",
+    "Pulse_Pressure",
+    "MAP",
+    "Stress_Sleep_Ratio",
+    "Sleep_Score",
+    "Activity_Steps_Ratio",
+    "Occupation_Grouped_Accountant",
+    "Occupation_Grouped_Doctor",
+    "Occupation_Grouped_Engineer",
+    "Occupation_Grouped_Lawyer",
+    "Occupation_Grouped_Nurse",
+    "Occupation_Grouped_Other",
+    "Occupation_Grouped_Salesperson",
+    "Occupation_Grouped_Teacher"
+  ]
+}

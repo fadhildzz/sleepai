@@ -1,0 +1,7 @@
+# Runtime dependencies for the Vercel FastAPI entrypoint (api/index.py) only.
+# At inference time the model needs no pandas/matplotlib/seaborn.
+fastapi
+pydantic
+scikit-learn
+numpy
+joblib
