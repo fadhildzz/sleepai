@@ -1,6 +1,7 @@
 # SleepAI: Sleep Disorder Risk Prediction
 
 Source code: https://github.com/fadhildzz/sleepai
+Live demo: https://sleepai.vercel.app
 
 SleepAI predicts one of three labels (Insomnia, Sleep Apnea, No Disorder) from
 12 lifestyle and clinical inputs. The frontend is Next.js with the App Router.
